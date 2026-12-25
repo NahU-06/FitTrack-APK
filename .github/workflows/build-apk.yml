@@ -1,7 +1,7 @@
 name: Compilar APK
 
 on:
-  workflow_dispatch:      # se lanza a mano desde la pestaña Actions
+  workflow_dispatch:
 
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq git zip unzip autoconf automake libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev build-essential ccache libltdl-dev
-          sudo apt-get install -y -qq libtinfo5 || true
+          sudo apt-get install -y -qq libtinfo6 || true
 
       - name: Instalar Buildozer
         run: pip install buildozer "cython==0.29.37" virtualenv setuptools
@@ -37,8 +37,10 @@ jobs:
         run: |
           sed -i 's/warn_on_root = 1/warn_on_root = 0/' buildozer.spec
           sed -i 's/^android.archs = .*/android.archs = arm64-v8a/' buildozer.spec
-          sed -i 's/kivy==2.3.0/kivy/; s/,androidstorage4kivy//' buildozer.spec
-          grep -E "^(requirements|android.archs|version)" buildozer.spec
+          sed -i 's/kivy==2.3.0/kivy/' buildozer.spec
+          sed -i 's/^requirements = .*/requirements = python3,sqlite3,kivy,plyer,pyjnius,android,pillow,requests==2.32.5,charset-normalizer==3.4.4/' buildozer.spec
+          grep -q '^p4a.branch' buildozer.spec || echo 'p4a.branch = develop' >> buildozer.spec
+          grep -E "^(requirements|android.archs|p4a.branch|version)" buildozer.spec
 
       - name: Preparar el SDK de Android
         run: |
