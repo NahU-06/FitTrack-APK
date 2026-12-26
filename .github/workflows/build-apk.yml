@@ -1,7 +1,7 @@
 name: Compilar APK
 
 on:
-  workflow_dispatch:
+  workflow_dispatch:      # se lanza a mano desde la pestaña Actions
 
 jobs:
   build:
@@ -9,6 +9,11 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+
+      - name: Liberar espacio en disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
 
       - uses: actions/setup-java@v4
         with:
@@ -24,10 +29,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq git zip unzip autoconf automake libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev build-essential ccache libltdl-dev
-          sudo apt-get install -y -qq libtinfo6 || true
+          sudo apt-get install -y -qq libtinfo5 || true
 
       - name: Instalar Buildozer
-        run: pip install buildozer "cython==0.29.37" virtualenv setuptools
+        run: pip install "buildozer==1.5.0" "cython==0.29.37" virtualenv setuptools
 
       - name: Descomprimir el proyecto
         run: unzip -q FitTrack.zip
@@ -37,10 +42,8 @@ jobs:
         run: |
           sed -i 's/warn_on_root = 1/warn_on_root = 0/' buildozer.spec
           sed -i 's/^android.archs = .*/android.archs = arm64-v8a/' buildozer.spec
-          sed -i 's/kivy==2.3.0/kivy/' buildozer.spec
-          sed -i 's/^requirements = .*/requirements = python3,sqlite3,kivy,plyer,pyjnius,android,pillow,requests==2.32.5,charset-normalizer==3.4.4/' buildozer.spec
-          grep -q '^p4a.branch' buildozer.spec || echo 'p4a.branch = develop' >> buildozer.spec
-          grep -E "^(requirements|android.archs|p4a.branch|version)" buildozer.spec
+          grep -q '^p4a.branch' buildozer.spec || sed -i 's/^\[buildozer\]/p4a.branch = v2024.01.21\n\n[buildozer]/' buildozer.spec
+          grep -E "^(requirements|android\.|p4a\.|version)" buildozer.spec
 
       - name: Preparar el SDK de Android
         run: |
@@ -57,9 +60,52 @@ jobs:
         working-directory: FitTrack
         env:
           BUILDOZER_WARN_ON_ROOT: '0'
-        run: buildozer -v android debug
+        run: |
+          # El registro completo va a un archivo (el visor de GitHub corta los registros enormes)
+          ( while true; do sleep 180; echo "[$(date +%H:%M:%S)] $(tail -n 1 build.log | cut -c1-160)"; done ) &
+          HB=$!
+          CODE=0
+          buildozer -v android debug > build.log 2>&1 || CODE=$?
+          kill $HB 2>/dev/null || true
+          pkill -f "sleep 180" || true
+          echo "Buildozer terminó con código $CODE"
+          exit $CODE
+
+      - name: Resumen del error
+        if: failure()
+        working-directory: FitTrack
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re
+          try:
+              lines = open('build.log', errors='ignore').read().splitlines()
+          except OSError:
+              lines = []
+          print('## Error de compilación')
+          print('Líneas del registro:', len(lines))
+          cf = [i for i, l in enumerate(lines) if 'Command failed' in l]
+          end = cf[-1] if cf else len(lines)
+          if cf:
+              print('\nComando que falló:\n```\n' + lines[cf[-1]][:700] + '\n```')
+          print('\nÚltimas líneas antes del error:\n```')
+          print('\n'.join(l[:200] for l in lines[max(0, end - 60):end]))
+          print('```')
+          errs = [l[:220] for l in lines if re.search(r'error|Error|FAILED|Traceback', l)]
+          print('\nÚltimas líneas con error:\n```')
+          print('\n'.join(errs[-15:]))
+          print('```')
+          PY
+
+      - name: Guardar el registro completo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registro-compilacion
+          path: FitTrack/build.log
+          if-no-files-found: ignore
 
       - name: Guardar el APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: FitTrack-APK
